@@ -120,6 +120,7 @@ static float playerX;          /* -1..1 is the road */
 static float speed, playerY;
 static float skyOffset;
 static float crashTime, shake, bumpTime;
+static float carTurn;       /* smoothed steering, -1..1, for the car picture */
 static float timeLeft;
 static int lap, zoneIdx, score, best, overtakes;
 static float distPts;     /* fractional distance points */
@@ -689,6 +690,8 @@ updateRace(float dt)
 static void
 update(float dt)
 {
+  float target = state == S_RACE && !(leftHeld && rightHeld) ? (float)(rightHeld - leftHeld) : 0;
+  carTurn += (target - carTurn) * (1 - expf(-8 * dt));
   stateTime += dt;
   if (msgTime > 0) msgTime -= dt;
 
@@ -856,8 +859,9 @@ static void
 drawCrew(float cx, float by, float w, float lean)
 {
   float t = SDL_GetTicks() / 1000.0f, wind = speed / MAXSPEED;
+  (void)lean;
   float h = w, hy = by - h * 0.53f, r = w * 0.068f;
-  float dx = cx - w * 0.17f + lean * 0.8f, px = cx + w * 0.17f + lean * 0.8f;
+  float dx = cx - w * 0.17f, px = cx + w * 0.17f;
   SDL_Color skin = rgb(224, 172, 130), dark = rgb(25, 25, 30);
   SDL_Color hair = rgb(150, 62, 30), hairHi = rgb(190, 90, 45);
   SDL_Color scarf = rgb(250, 205, 40), scarfDark = rgb(215, 165, 20);
@@ -865,7 +869,7 @@ drawCrew(float cx, float by, float w, float lean)
 
   /* low windscreen frame, seen through the cabin */
   quad(cx - w * 0.36f, by - h * 0.40f, cx + w * 0.36f, by - h * 0.40f,
-       cx + w * 0.32f + lean, by - h * 0.47f, cx - w * 0.32f + lean, by - h * 0.47f, rgb(70, 80, 100));
+       cx + w * 0.32f, by - h * 0.47f, cx - w * 0.32f, by - h * 0.47f, rgb(70, 80, 100));
   /* shoulders: green shirt for the driver, white top for the passenger */
   quad(dx - w * 0.13f, by - h * 0.38f, dx + w * 0.13f, by - h * 0.38f,
        dx + w * 0.10f, by - h * 0.47f, dx - w * 0.10f, by - h * 0.47f, rgb(40, 130, 90));
@@ -902,7 +906,7 @@ drawCrew(float cx, float by, float w, float lean)
   box(px - r * 0.6f, hy + r * 1.05f, r * 1.2f, r * 0.9f, dark);
   /* rear deck behind the seats */
   quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
-       cx + w * 0.36f + lean * 0.5f, by - h * 0.41f, cx - w * 0.36f + lean * 0.5f, by - h * 0.41f, rgb(150, 18, 22));
+       cx + w * 0.36f, by - h * 0.41f, cx - w * 0.36f, by - h * 0.41f, rgb(150, 18, 22));
 }
 
 /* the player's car: an original low red sports car, rear view */
@@ -916,6 +920,15 @@ drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
   float h = w;
   int k;
 
+  /* turning: the car stays rigid and shows a little of its flank on the
+     outside of the bend (lean: -1 left .. 1 right) */
+  if (fabsf(lean) > 0.02f) {
+    float side = lean > 0 ? -1 : 1, f = fabsf(lean) * w * 0.09f;
+    float ex = cx + side * w * 0.52f;
+    quad(ex, by - h * 0.10f, ex + side * f, by - h * 0.12f,
+	 ex + side * f * 0.8f, by - h * 0.29f, ex - side * w * 0.02f, by - h * 0.30f, redDark);
+    box(side > 0 ? ex : ex - f * 0.9f, by - h * 0.15f, f * 0.9f, h * 0.15f, black);
+  }
   /* shadow and wide tyres */
   box(cx - w * 0.56f, by - h * 0.025f, w * 1.12f, h * 0.05f, rgb(10, 10, 10));
   box(cx - w * 0.52f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
@@ -1102,7 +1115,7 @@ renderWorld(void)
   {
     float w = CARW * ROADW * (camDepth / playerZ) * LW / 2;
     float bounce = speed > 100 ? (rand() % 2) * (speed / MAXSPEED) * 1.5f : 0;
-    float lean = (rightHeld && !leftHeld ? 1 : leftHeld && !rightHeld ? -1 : 0) * w * 0.06f;
+    float lean = carTurn;
     float sx = (float)LW / 2, sy = LH - 8 - bounce;
     seg_t *ps = findSeg(position + playerZ);
     if (crashTime > 0) sx += sinf(crashTime * 40) * 6;
@@ -1117,7 +1130,7 @@ renderWorld(void)
       box(sx - w * 0.6f + rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
       box(sx + w * 0.35f - rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
     }
-    drawSportsCar(sx, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
+    drawSportsCar(sx + carTurn * w * 0.04f, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
   }
 }
 
