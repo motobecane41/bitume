@@ -292,6 +292,98 @@ static int audioRate = 44100;
 static volatile float engineFreq, engineVol, skidVol;
 static float enginePhase, enginePhase2;
 
+/* Music: an original 8-bar chiptune loop written for Bitume.
+   Lead melody in eighth notes (MIDI numbers, 0 = rest, -1 = hold),
+   bass from the chord roots, simple drums. */
+static const signed char MELODY[64] = {
+  76, -1, 72, 76, 81, -1, 79, 76,     /* Am */
+  77, -1, 76, 72, 69, -1, 72,  0,     /* F  */
+  79, -1, 76, 79, 84, -1, 83, 79,     /* C  */
+  74, -1, 79, -1, 77, 76, 74,  0,     /* G  */
+  76, -1, 72, 76, 81, -1, 83, 84,     /* Am */
+  81, -1, 79, 77, 76, -1, 72,  0,     /* F  */
+  74, 76, 77, 79, 83, -1, 79,  0,     /* G  */
+  80, -1, 76, -1, 71, -1, 76,  0,     /* E  */
+};
+static const signed char ROOTS[8] = { 45, 41, 48, 43, 45, 41, 43, 40 };
+
+typedef struct { float freq, phase, t, dur, vol; int wave; } mvoice_t;
+static mvoice_t mLead, mBass, mDrum;
+static volatile int musicOn;
+static int musicStep;
+static float musicClock;
+
+static float
+midiFreq(int n)
+{
+  return 440.0f * powf(2.0f, (n - 69) / 12.0f);
+}
+
+static void
+musicTick(void)   /* called every sixteenth note */
+{
+  int step = musicStep % 128, bar = step / 16, inBar = step % 16;
+
+  if (inBar % 2 == 0) {
+    int m = MELODY[step / 2];
+    if (m > 0) { mLead.freq = midiFreq(m); mLead.t = 0; mLead.dur = 0.0f; mLead.vol = 0.055f; }
+    else if (m == 0) mLead.vol = 0;
+    /* a note lasts until the next one: dur 0 means "sustain" */
+  }
+  {
+    static const signed char BASS[16] = { 0, -1, 12, -1, 0, -1, 12, -1, 0, -1, 12, -1, 7, -1, 12, -1 };
+    if (BASS[inBar] >= 0) {
+      mBass.freq = midiFreq(ROOTS[bar] + BASS[inBar]);
+      mBass.t = 0; mBass.dur = 0.11f; mBass.vol = 0.09f;
+    }
+  }
+  if (inBar == 0 || inBar == 8 || inBar == 10) { mDrum.wave = 0; mDrum.t = 0; mDrum.dur = 0.12f; mDrum.vol = 0.16f; }
+  else if (inBar == 4 || inBar == 12) { mDrum.wave = 2; mDrum.t = 0; mDrum.dur = 0.12f; mDrum.vol = 0.07f; }
+  else if (inBar % 2 == 0) { mDrum.wave = 3; mDrum.t = 0; mDrum.dur = 0.03f; mDrum.vol = 0.03f; }
+  musicStep++;
+}
+
+static float
+musicSample(float dt)
+{
+  float s = 0, k, x;
+
+  musicClock += dt;
+  while (musicClock >= 60.0f / 140 / 4) { musicClock -= 60.0f / 140 / 4; musicTick(); }
+
+  /* lead: square with 25 % duty, slight vibrato, soft decay */
+  if (mLead.vol > 0) {
+    float vib = 1 + 0.004f * sinf(mLead.t * 30);
+    mLead.phase += mLead.freq * vib * dt;
+    mLead.phase -= floorf(mLead.phase);
+    x = mLead.phase < 0.25f ? 1 : -0.33f;
+    s += x * mLead.vol * (0.55f + 0.45f * expf(-mLead.t * 6));
+    mLead.t += dt;
+  }
+  /* bass: triangle, short notes */
+  if (mBass.t < mBass.dur) {
+    k = mBass.t / mBass.dur;
+    mBass.phase += mBass.freq * dt;
+    mBass.phase -= floorf(mBass.phase);
+    s += (4 * fabsf(mBass.phase - 0.5f) - 1) * mBass.vol * (1 - k * k);
+    mBass.t += dt;
+  }
+  /* drums: kick (falling sine), snare and hi-hat (noise) */
+  if (mDrum.t < mDrum.dur) {
+    k = mDrum.t / mDrum.dur;
+    if (mDrum.wave == 0) {
+      mDrum.phase += (150 - 110 * k) * dt;
+      mDrum.phase -= floorf(mDrum.phase);
+      x = sinf(mDrum.phase * 2 * PI);
+    }
+    else
+      x = (float)rand() / RAND_MAX * 2 - 1;
+    s += x * mDrum.vol * (1 - k) * (1 - k);
+    mDrum.t += dt;
+  }
+  return s;
+}
+
 static void
 audioCallback(void *ud, Uint8 *stream, int len)
 {
@@ -308,6 +400,7 @@ audioCallback(void *ud, Uint8 *stream, int len)
     enginePhase2 -= floorf(enginePhase2);
     s = ((enginePhase * 2 - 1) * 0.6f + (enginePhase2 < 0.5f ? 0.4f : -0.4f)) * engineVol;
     s += ((float)rand() / RAND_MAX * 2 - 1) * skidVol;
+    if (musicOn) s += musicSample(dt);
     for (v = 0; v < MAXVOICES; v++) {
       voice_t *vo = &voices[v];
       float k, f, env, x;
@@ -708,7 +801,15 @@ update(float dt)
   if (state == S_COUNT) {
     int before = (int)(stateTime - dt), now = (int)stateTime;
     if (stateTime - dt <= 0 || now != before) sndBeep(now >= 3);
-    if (stateTime >= 3) { state = S_RACE; stateTime = 0; }
+    if (stateTime >= 3) {
+      state = S_RACE;
+      stateTime = 0;
+      if (audio) {
+	SDL_LockAudioDevice(audio);
+	musicStep = 0; musicClock = 0; mLead.vol = 0;
+	SDL_UnlockAudioDevice(audio);
+      }
+    }
     playerY = segs[0].p1.y;
   }
   else if (state == S_RACE)
@@ -740,6 +841,7 @@ update(float dt)
     if (envMix < 1) { envMix += dt / 2.5f; if (envMix > 1) envMix = 1; }
   }
 
+  musicOn = state == S_RACE;
   if (state == S_RACE || state == S_OVER || state == S_COUNT) {
     engineFreq = 45 + speed / MAXSPEED * 190;
     engineVol = 0.07f + speed / MAXSPEED * 0.05f;
@@ -930,15 +1032,6 @@ drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
   float h = w;
   int k;
 
-  /* turning: the car stays rigid and shows a little of its flank on the
-     outside of the bend (lean: -1 left .. 1 right) */
-  if (fabsf(lean) > 0.02f) {
-    float side = lean > 0 ? -1 : 1, f = fabsf(lean) * w * 0.09f;
-    float ex = cx + side * w * 0.52f;
-    quad(ex, by - h * 0.10f, ex + side * f, by - h * 0.12f,
-	 ex + side * f * 0.8f, by - h * 0.29f, ex - side * w * 0.02f, by - h * 0.30f, redDark);
-    box(side > 0 ? ex : ex - f * 0.9f, by - h * 0.15f, f * 0.9f, h * 0.15f, black);
-  }
   /* shadow and wide tyres */
   box(cx - w * 0.56f, by - h * 0.025f, w * 1.12f, h * 0.05f, rgb(10, 10, 10));
   box(cx - w * 0.52f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
@@ -1169,7 +1262,19 @@ renderWorld(void)
       box(sx - w * 0.6f + rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
       box(sx + w * 0.35f - rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
     }
-    drawSportsCar(sx + carTurn * w * 0.04f, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
+    {
+      /* turning: the whole car (body and crew) rolls a few degrees toward
+	 the outside of the bend, rigidly, pivoting on its tyres */
+      int first = nv, k;
+      float a = -carTurn * 3.5f * PI / 180 * (0.3f + 0.7f * speed / MAXSPEED);
+      float ca = cosf(a), sa = sinf(a), px = sx, py = sy;
+      drawSportsCar(sx + carTurn * w * 0.03f, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
+      for (k = first; k < nv; k++) {
+	float vx = vb[k].position.x - px, vy = vb[k].position.y - py;
+	vb[k].position.x = px + vx * ca - vy * sa;
+	vb[k].position.y = py + vx * sa + vy * ca;
+      }
+    }
   }
 }
 
