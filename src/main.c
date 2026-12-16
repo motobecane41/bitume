@@ -849,12 +849,68 @@ drawCar(float cx, float by, float w, SDL_Color col, int brake, float lean, SDL_C
   }
 }
 
+/* the open cabin of the player's car, seen from behind: a driver with a
+   cap, a passenger with long auburn hair and a yellow scarf that fly in
+   the wind (more with speed) */
+static void
+drawCrew(float cx, float by, float w, float lean)
+{
+  float t = SDL_GetTicks() / 1000.0f, wind = speed / MAXSPEED;
+  float h = w, hy = by - h * 0.53f, r = w * 0.068f;
+  float dx = cx - w * 0.17f + lean * 0.8f, px = cx + w * 0.17f + lean * 0.8f;
+  SDL_Color skin = rgb(224, 172, 130), dark = rgb(25, 25, 30);
+  SDL_Color hair = rgb(150, 62, 30), hairHi = rgb(190, 90, 45);
+  SDL_Color scarf = rgb(250, 205, 40), scarfDark = rgb(215, 165, 20);
+  int i;
+
+  /* low windscreen frame, seen through the cabin */
+  quad(cx - w * 0.36f, by - h * 0.40f, cx + w * 0.36f, by - h * 0.40f,
+       cx + w * 0.32f + lean, by - h * 0.47f, cx - w * 0.32f + lean, by - h * 0.47f, rgb(70, 80, 100));
+  /* shoulders: green shirt for the driver, white top for the passenger */
+  quad(dx - w * 0.13f, by - h * 0.38f, dx + w * 0.13f, by - h * 0.38f,
+       dx + w * 0.10f, by - h * 0.47f, dx - w * 0.10f, by - h * 0.47f, rgb(40, 130, 90));
+  quad(px - w * 0.12f, by - h * 0.38f, px + w * 0.12f, by - h * 0.38f,
+       px + w * 0.09f, by - h * 0.46f, px - w * 0.09f, by - h * 0.46f, rgb(240, 240, 235));
+  /* heads */
+  disc(dx, hy, r, skin);
+  disc(px, hy + h * 0.005f, r * 0.95f, skin);
+  /* driver: short dark hair under a cap worn backwards */
+  disc(dx, hy - r * 0.15f, r * 0.98f, rgb(60, 40, 30));
+  quad(dx - r, hy - r * 0.2f, dx + r, hy - r * 0.2f, dx + r * 0.9f, hy - r * 1.05f, dx - r * 0.9f, hy - r * 1.05f, rgb(30, 90, 170));
+  box(dx - r * 0.45f, hy - r * 0.2f, r * 0.9f, r * 0.35f, rgb(20, 60, 130));
+  /* passenger: long hair, strands streaming to the side in the wind */
+  disc(px, hy - r * 0.1f, r * 1.02f, hair);
+  quad(px - r, hy, px + r, hy, px + r * 0.9f, hy + r * 1.3f, px - r * 0.8f, hy + r * 1.3f, hair);
+  for (i = 0; i < 5; i++) {
+    float k = (float)i / 4;
+    float ry = hy - r * 0.6f + k * r * 1.8f;
+    float len = w * (0.05f + 0.16f * wind) * (1.1f - k * 0.4f);
+    float wave = sinf(t * (9 + 6 * wind) + i * 1.3f) * w * 0.025f * (0.3f + wind);
+    tri(px + r * 0.6f, ry - r * 0.25f, px + r * 0.6f, ry + r * 0.3f,
+	px + r * 0.6f + len, ry + wave + len * 0.25f, i % 2 ? hairHi : hair);
+  }
+  /* yellow scarf knotted at the neck, its end flapping */
+  box(px - r * 0.8f, hy + r * 0.8f, r * 1.6f, r * 0.45f, scarf);
+  {
+    float wave = sinf(t * (11 + 8 * wind)) * w * 0.03f * (0.3f + wind);
+    float len = w * (0.06f + 0.18f * wind);
+    quad(px + r * 0.6f, hy + r * 0.8f, px + r * 0.6f, hy + r * 1.25f,
+	 px + r * 0.6f + len, hy + r * 1.4f + wave, px + r * 0.6f + len, hy + r * 0.95f + wave, scarfDark);
+  }
+  /* headrests in front of the necks */
+  box(dx - r * 0.6f, hy + r * 1.05f, r * 1.2f, r * 0.9f, dark);
+  box(px - r * 0.6f, hy + r * 1.05f, r * 1.2f, r * 0.9f, dark);
+  /* rear deck behind the seats */
+  quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
+       cx + w * 0.36f + lean * 0.5f, by - h * 0.41f, cx - w * 0.36f + lean * 0.5f, by - h * 0.41f, rgb(150, 18, 22));
+}
+
 /* the player's car: an original low red sports car, rear view */
 static void
 drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
 {
   SDL_Color red = rgb(205, 30, 30), redDark = rgb(150, 18, 22), redHi = rgb(240, 80, 70);
-  SDL_Color black = rgb(18, 18, 20), grey = rgb(60, 60, 66), glass = rgb(30, 40, 60);
+  SDL_Color black = rgb(18, 18, 20), grey = rgb(60, 60, 66);
   SDL_Color lamp = brake || night ? rgb(255, 90, 60) : rgb(230, 50, 40);
   SDL_Color chrome = rgb(200, 200, 210);
   float h = w;
@@ -886,10 +942,7 @@ drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
   /* body shoulders and a low, sloping cabin */
   quad(cx - w * 0.50f, by - h * 0.30f, cx + w * 0.50f, by - h * 0.30f,
        cx + w * 0.44f, by - h * 0.36f, cx - w * 0.44f, by - h * 0.36f, redHi);
-  quad(cx - w * 0.34f, by - h * 0.36f, cx + w * 0.34f, by - h * 0.36f,
-       cx + w * 0.22f + lean, by - h * 0.50f, cx - w * 0.22f + lean, by - h * 0.50f, redDark);
-  quad(cx - w * 0.28f, by - h * 0.365f, cx + w * 0.28f, by - h * 0.365f,
-       cx + w * 0.19f + lean, by - h * 0.48f, cx - w * 0.19f + lean, by - h * 0.48f, glass);
+  drawCrew(cx, by, w, lean);
   /* small ducktail lip on the boot */
   quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
        cx + w * 0.40f, by - h * 0.39f, cx - w * 0.40f, by - h * 0.39f, redDark);
