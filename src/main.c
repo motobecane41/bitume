@@ -134,6 +134,7 @@ static int nfingers;
 static char prefPath[512];
 static float hills[3][256];
 static float stars[60][2];
+static float clouds[12][4];   /* x 0..1, y 0..1, size, puffs seed */
 
 /* ------------------------------------------------------------------ */
 /* geometry batch                                                      */
@@ -181,6 +182,15 @@ gradient(float x, float y, float w, float h, SDL_Color top, SDL_Color bottom)
 {
   vtx(x, y, top); vtx(x + w, y, top); vtx(x + w, y + h, bottom);
   vtx(x, y, top); vtx(x + w, y + h, bottom); vtx(x, y + h, bottom);
+}
+
+/* quad with a vertical colour gradient: corners 1,2 bottom, 3,4 top */
+static void
+quadG(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4,
+      SDL_Color bottom, SDL_Color top)
+{
+  vtx(x1, y1, bottom); vtx(x2, y2, bottom); vtx(x3, y3, top);
+  vtx(x1, y1, bottom); vtx(x3, y3, top); vtx(x4, y4, top);
 }
 
 static void
@@ -934,8 +944,13 @@ drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
   box(cx - w * 0.52f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
   box(cx + w * 0.32f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
   /* low wide body, with a darker diffuser at the bottom */
-  quad(cx - w * 0.52f, by - h * 0.10f, cx + w * 0.52f, by - h * 0.10f,
-       cx + w * 0.50f, by - h * 0.30f, cx - w * 0.50f, by - h * 0.30f, red);
+  quadG(cx - w * 0.52f, by - h * 0.10f, cx + w * 0.52f, by - h * 0.10f,
+	cx + w * 0.50f, by - h * 0.30f, cx - w * 0.50f, by - h * 0.30f, rgb(150, 20, 24), red);
+  /* side reflections */
+  quadG(cx - w * 0.52f, by - h * 0.10f, cx - w * 0.44f, by - h * 0.10f,
+	cx - w * 0.43f, by - h * 0.30f, cx - w * 0.50f, by - h * 0.30f, rgb(120, 14, 18), rgb(180, 30, 30));
+  quadG(cx + w * 0.44f, by - h * 0.10f, cx + w * 0.52f, by - h * 0.10f,
+	cx + w * 0.50f, by - h * 0.30f, cx + w * 0.43f, by - h * 0.30f, rgb(120, 14, 18), rgb(180, 30, 30));
   box(cx - w * 0.40f, by - h * 0.12f, w * 0.80f, h * 0.05f, grey);
   for (k = 0; k < 5; k++)
     box(cx - w * 0.30f + k * w * 0.14f, by - h * 0.12f, w * 0.02f, h * 0.05f, black);
@@ -953,8 +968,10 @@ drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
        cx + w * 0.48f, by - h * 0.23f, cx + w * 0.24f, by - h * 0.21f, lamp);
   box(cx - w * 0.07f, by - h * 0.205f, w * 0.14f, h * 0.05f, rgb(235, 235, 220));
   /* body shoulders and a low, sloping cabin */
-  quad(cx - w * 0.50f, by - h * 0.30f, cx + w * 0.50f, by - h * 0.30f,
-       cx + w * 0.44f, by - h * 0.36f, cx - w * 0.44f, by - h * 0.36f, redHi);
+  quadG(cx - w * 0.50f, by - h * 0.30f, cx + w * 0.50f, by - h * 0.30f,
+	cx + w * 0.44f, by - h * 0.36f, cx - w * 0.44f, by - h * 0.36f, red, redHi);
+  /* sun glint on the shoulder line */
+  box(cx - w * 0.30f, by - h * 0.352f, w * 0.18f, h * 0.008f, rgb(255, 190, 180));
   drawCrew(cx, by, w, lean);
   /* small ducktail lip on the boot */
   quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
@@ -981,6 +998,28 @@ drawBackground(const env_t *e0, const env_t *e1, float k)
   }
   else
     disc(LW * 0.25f, LH * 0.13f, LH * 0.06f, mix(e0->sun, e1->sun, k));
+
+  /* clouds: flat-bottomed puffs drifting slowly, with parallax in bends */
+  {
+    SDL_Color cw = night ? rgb(50, 52, 90) : rgb(250, 250, 252);
+    SDL_Color cs = night ? rgb(36, 38, 72) : mix(low, rgb(255, 255, 255), 0.35f);
+    float drift = SDL_GetTicks() / 1000.0f * 0.004f;
+    int few = (k < 0.5f ? e0 : e1) == &ENVS[1];   /* desert: clear sky */
+    for (i = 0; i < (few ? 3 : 12); i++) {
+      float sz = clouds[i][2] * LH * 0.05f, depth = 0.4f + clouds[i][1] * 0.6f;
+      float cx = fmodf(clouds[i][0] - skyOffset * 0.3f * depth + drift * depth + 10, 1.2f) * LW - LW * 0.1f;
+      float cy = horizon * (0.1f + clouds[i][1] * 0.6f);
+      int p;
+      for (p = 0; p < 5; p++) {
+	float ox = (p - 2) * sz * 0.8f, r = sz * (p == 2 ? 1.0f : p == 1 || p == 3 ? 0.8f : 0.55f);
+	float oy = -r * 0.45f + sinf(clouds[i][3] + p) * sz * 0.1f;
+	disc(cx + ox, cy + oy, r, cw);
+      }
+      /* flat, slightly darker base */
+      box(cx - sz * 2.2f, cy, sz * 4.4f, sz * 0.35f, cs);
+      box(cx - sz * 2.0f, cy - sz * 0.3f, sz * 4.0f, sz * 0.35f, cw);
+    }
+  }
 
   /* two layers of hills with parallax */
   for (l = 0; l < 2; l++) {
@@ -1350,6 +1389,10 @@ initWorld(void)
     }
   }
   for (i = 0; i < 60; i++) { stars[i][0] = frand(0, 1); stars[i][1] = frand(0, 1); }
+  for (i = 0; i < 12; i++) {
+    clouds[i][0] = frand(0, 1); clouds[i][1] = frand(0.05f, 0.75f);
+    clouds[i][2] = frand(0.6f, 1.4f); clouds[i][3] = frand(0, 100);
+  }
   buildTrack();
   placeCars();
 }
