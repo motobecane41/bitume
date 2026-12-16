@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bitume
+Comment=Course retro a deux boutons
+Icon=bitume
+Exec=/usr/bin/bitume
+
+[X-Sailjail]
+Sandboxing=Disabled
