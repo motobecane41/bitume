@@ -849,6 +849,56 @@ drawCar(float cx, float by, float w, SDL_Color col, int brake, float lean, SDL_C
   }
 }
 
+/* the player's car: an original low red sports car, rear view */
+static void
+drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
+{
+  SDL_Color red = rgb(205, 30, 30), redDark = rgb(150, 18, 22), redHi = rgb(240, 80, 70);
+  SDL_Color black = rgb(18, 18, 20), grey = rgb(60, 60, 66), glass = rgb(30, 40, 60);
+  SDL_Color lamp = brake || night ? rgb(255, 90, 60) : rgb(230, 50, 40);
+  SDL_Color chrome = rgb(200, 200, 210);
+  float h = w;
+  int k;
+
+  /* shadow and wide tyres */
+  box(cx - w * 0.56f, by - h * 0.025f, w * 1.12f, h * 0.05f, rgb(10, 10, 10));
+  box(cx - w * 0.52f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
+  box(cx + w * 0.32f, by - h * 0.15f, w * 0.20f, h * 0.15f, black);
+  /* low wide body, with a darker diffuser at the bottom */
+  quad(cx - w * 0.52f, by - h * 0.10f, cx + w * 0.52f, by - h * 0.10f,
+       cx + w * 0.50f, by - h * 0.30f, cx - w * 0.50f, by - h * 0.30f, red);
+  box(cx - w * 0.40f, by - h * 0.12f, w * 0.80f, h * 0.05f, grey);
+  for (k = 0; k < 5; k++)
+    box(cx - w * 0.30f + k * w * 0.14f, by - h * 0.12f, w * 0.02f, h * 0.05f, black);
+  /* twin exhausts */
+  disc(cx - w * 0.16f, by - h * 0.095f, w * 0.03f, chrome);
+  disc(cx + w * 0.16f, by - h * 0.095f, w * 0.03f, chrome);
+  disc(cx - w * 0.16f, by - h * 0.095f, w * 0.018f, black);
+  disc(cx + w * 0.16f, by - h * 0.095f, w * 0.018f, black);
+  /* light bars on a black band: two slanted blades joined by a thin strip */
+  box(cx - w * 0.49f, by - h * 0.285f, w * 0.98f, h * 0.09f, black);
+  box(cx - w * 0.46f, by - h * 0.27f, w * 0.92f, h * 0.02f, lamp);
+  quad(cx - w * 0.48f, by - h * 0.27f, cx - w * 0.20f, by - h * 0.27f,
+       cx - w * 0.24f, by - h * 0.21f, cx - w * 0.48f, by - h * 0.23f, lamp);
+  quad(cx + w * 0.20f, by - h * 0.27f, cx + w * 0.48f, by - h * 0.27f,
+       cx + w * 0.48f, by - h * 0.23f, cx + w * 0.24f, by - h * 0.21f, lamp);
+  box(cx - w * 0.07f, by - h * 0.205f, w * 0.14f, h * 0.05f, rgb(235, 235, 220));
+  /* body shoulders and a low, sloping cabin */
+  quad(cx - w * 0.50f, by - h * 0.30f, cx + w * 0.50f, by - h * 0.30f,
+       cx + w * 0.44f, by - h * 0.36f, cx - w * 0.44f, by - h * 0.36f, redHi);
+  quad(cx - w * 0.34f, by - h * 0.36f, cx + w * 0.34f, by - h * 0.36f,
+       cx + w * 0.22f + lean, by - h * 0.50f, cx - w * 0.22f + lean, by - h * 0.50f, redDark);
+  quad(cx - w * 0.28f, by - h * 0.365f, cx + w * 0.28f, by - h * 0.365f,
+       cx + w * 0.19f + lean, by - h * 0.48f, cx - w * 0.19f + lean, by - h * 0.48f, glass);
+  /* small ducktail lip on the boot */
+  quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
+       cx + w * 0.40f, by - h * 0.39f, cx - w * 0.40f, by - h * 0.39f, redDark);
+  if (brake || night) {
+    SDL_Color g = { 255, 60, 40, 60 };
+    box(cx - w * 0.50f, by - h * 0.30f, w * 1.0f, h * 0.12f, g);
+  }
+}
+
 static void
 drawBackground(const env_t *e0, const env_t *e1, float k)
 {
@@ -1014,7 +1064,7 @@ renderWorld(void)
       box(sx - w * 0.6f + rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
       box(sx + w * 0.35f - rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
     }
-    drawCar(sx, sy, w, rgb(40, 90, 220), leftHeld && rightHeld, lean, rgb(0, 0, 0), 1, night);
+    drawSportsCar(sx, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
   }
 }
 
