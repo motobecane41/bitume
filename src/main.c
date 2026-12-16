@@ -979,9 +979,6 @@ drawCrew(float cx, float by, float w, float lean)
   SDL_Color scarf = rgb(250, 205, 40), scarfDark = rgb(215, 165, 20);
   int i;
 
-  /* low windscreen frame, seen through the cabin */
-  quad(cx - w * 0.36f, by - h * 0.40f, cx + w * 0.36f, by - h * 0.40f,
-       cx + w * 0.32f, by - h * 0.47f, cx - w * 0.32f, by - h * 0.47f, rgb(70, 80, 100));
   /* shoulders: green shirt for the driver, white top for the passenger */
   quad(dx - w * 0.13f, by - h * 0.38f, dx + w * 0.13f, by - h * 0.38f,
        dx + w * 0.10f, by - h * 0.47f, dx - w * 0.10f, by - h * 0.47f, rgb(40, 130, 90));
@@ -1013,16 +1010,238 @@ drawCrew(float cx, float by, float w, float lean)
     quad(px + r * 0.6f, hy + r * 0.8f, px + r * 0.6f, hy + r * 1.25f,
 	 px + r * 0.6f + len, hy + r * 1.4f + wave, px + r * 0.6f + len, hy + r * 0.95f + wave, scarfDark);
   }
-  /* headrests in front of the necks */
-  box(dx - r * 0.6f, hy + r * 1.05f, r * 1.2f, r * 0.9f, dark);
-  box(px - r * 0.6f, hy + r * 1.05f, r * 1.2f, r * 0.9f, dark);
-  /* rear deck behind the seats */
-  quad(cx - w * 0.44f, by - h * 0.36f, cx + w * 0.44f, by - h * 0.36f,
-       cx + w * 0.36f, by - h * 0.41f, cx - w * 0.36f, by - h * 0.41f, rgb(150, 18, 22));
+  (void)dark;
 }
 
-/* the player's car: an original low red sports car, rear view */
+/* ------------------------------------------------------------------ */
+/* the player's car as a small 3D model, so that it really turns in    */
+/* perspective (yaw) when steering. Car space in metres: x right,      */
+/* y up, z forward; origin on the ground under the middle of the car.  */
+
+typedef struct { float x, y, z; } v3_t;
+
+static float c3yaw, c3F, c3ox, c3oy;
+#define C3_CAMH 2.3f
+#define C3_CAMD 7.0f
+#define C3_PITCH (13.0f * PI / 180)
+
+static v3_t
+c3rot(v3_t p)  /* yaw the car */
+{
+  v3_t r;
+  float c = cosf(c3yaw), s = sinf(c3yaw);
+  r.x = p.x * c + p.z * s;
+  r.y = p.y;
+  r.z = -p.x * s + p.z * c;
+  return r;
+}
+
 static void
+c3proj(v3_t p, float *sx, float *sy, float *depth)  /* p already yawed */
+{
+  float vx = p.x, vy = p.y - C3_CAMH, vz = p.z + C3_CAMD;
+  float y2 = vy * cosf(C3_PITCH) + vz * sinf(C3_PITCH);
+  float z2 = -vy * sinf(C3_PITCH) + vz * cosf(C3_PITCH);
+  *sx = c3ox + vx * c3F / z2;
+  *sy = c3oy - y2 * c3F / z2;
+  if (depth) *depth = z2;
+}
+
+typedef struct {
+  float sx[4], sy[4];   /* projected corners: bottom-left, bottom-right, top-right, top-left */
+  float depth;
+  SDL_Color col;
+  int part, face;
+} c3face_t;
+
+/* one hexahedron: 8 corners (bottom: back-left, back-right, front-right,
+   front-left; then top in the same order) */
+typedef struct { v3_t c[8]; SDL_Color col; int decal; } c3part_t;
+
+static c3face_t c3faces[80];
+static int nc3;
+
+static void
+c3addPart(c3part_t *pt, int partIdx)
+{
+  static const int F[5][4] = {
+    { 0, 1, 5, 4 },   /* rear: bottom-left, bottom-right, top-right, top-left */
+    { 1, 2, 6, 5 },   /* right side */
+    { 3, 0, 4, 7 },   /* left side */
+    { 4, 5, 6, 7 },   /* top */
+    { 2, 3, 7, 6 },   /* front */
+  };
+  v3_t w[8], centre = { 0, 0, 0 }, cam = { 0, C3_CAMH, -C3_CAMD };
+  int i, f;
+
+  for (i = 0; i < 8; i++) {
+    w[i] = c3rot(pt->c[i]);
+    centre.x += w[i].x / 8; centre.y += w[i].y / 8; centre.z += w[i].z / 8;
+  }
+  for (f = 0; f < 5; f++) {
+    v3_t a = w[F[f][0]], b = w[F[f][1]], d = w[F[f][3]], n, fc = { 0, 0, 0 };
+    float shade, dz = 0;
+    c3face_t *o;
+    for (i = 0; i < 4; i++) { fc.x += w[F[f][i]].x / 4; fc.y += w[F[f][i]].y / 4; fc.z += w[F[f][i]].z / 4; }
+    n.x = (b.y - a.y) * (d.z - a.z) - (b.z - a.z) * (d.y - a.y);
+    n.y = (b.z - a.z) * (d.x - a.x) - (b.x - a.x) * (d.z - a.z);
+    n.z = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
+    /* make it point outward, then keep it only if it faces the camera */
+    if (n.x * (fc.x - centre.x) + n.y * (fc.y - centre.y) + n.z * (fc.z - centre.z) < 0) {
+      n.x = -n.x; n.y = -n.y; n.z = -n.z;
+    }
+    if (n.x * (cam.x - fc.x) + n.y * (cam.y - fc.y) + n.z * (cam.z - fc.z) <= 0) continue;
+    if (nc3 >= 80) return;
+    o = &c3faces[nc3++];
+    for (i = 0; i < 4; i++) { c3proj(w[F[f][i]], &o->sx[i], &o->sy[i], &dz); o->depth += dz / 4; }
+    {
+      float len = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z) + 1e-6f;
+      /* light from above, a little from the left and the front */
+      float l = (n.y * 0.8f - n.x * 0.35f - n.z * 0.3f) / len;
+      shade = 0.62f + 0.38f * (l > 0 ? l : 0);
+    }
+    o->col = dim(pt->col, shade);
+    o->part = partIdx;
+    o->face = f;
+  }
+}
+
+/* point inside a projected face, u across (0 left .. 1 right), v up */
+static void
+c3uv(c3face_t *f, float u, float v, float *x, float *y)
+{
+  float bx = f->sx[0] + (f->sx[1] - f->sx[0]) * u, by = f->sy[0] + (f->sy[1] - f->sy[0]) * u;
+  float tx = f->sx[3] + (f->sx[2] - f->sx[3]) * u, ty = f->sy[3] + (f->sy[2] - f->sy[3]) * u;
+  *x = bx + (tx - bx) * v;
+  *y = by + (ty - by) * v;
+}
+
+static void
+c3decal(c3face_t *f, float u0, float v0, float u1, float v1, SDL_Color c)
+{
+  float x1, y1, x2, y2, x3, y3, x4, y4;
+  c3uv(f, u0, v0, &x1, &y1); c3uv(f, u1, v0, &x2, &y2);
+  c3uv(f, u1, v1, &x3, &y3); c3uv(f, u0, v1, &x4, &y4);
+  quad(x1, y1, x2, y2, x3, y3, x4, y4, c);
+}
+
+static c3part_t
+c3box(float x0, float x1, float y0, float y1, float z0, float z1, float topInset, SDL_Color col)
+{
+  c3part_t p;
+  p.c[0] = (v3_t){ x0, y0, z0 }; p.c[1] = (v3_t){ x1, y0, z0 };
+  p.c[2] = (v3_t){ x1, y0, z1 }; p.c[3] = (v3_t){ x0, y0, z1 };
+  p.c[4] = (v3_t){ x0 + topInset, y1, z0 + topInset * 0.6f }; p.c[5] = (v3_t){ x1 - topInset, y1, z0 + topInset * 0.6f };
+  p.c[6] = (v3_t){ x1 - topInset, y1, z1 }; p.c[7] = (v3_t){ x0 + topInset, y1, z1 };
+  p.col = col;
+  p.decal = 0;
+  return p;
+}
+
+/* (sx, by): screen position of the ground under the rear bumper,
+   w: rear width in pixels, turn: -1..1 */
+static void
+drawCar3D(float sx, float by, float w, float turn, int brake, int night)
+{
+  enum { P_BODY, P_DECK, P_SCREEN, P_WRL, P_WRR, P_WFL, P_WFR, P_HEADL, P_HEADR, NP };
+  c3part_t parts[NP];
+  SDL_Color red = rgb(205, 30, 30), black = rgb(22, 22, 24), lamp = brake || night ? rgb(255, 90, 60) : rgb(230, 50, 40);
+  float rx, ry, rx2, ry2, d;
+  int i, j;
+
+  /* calibrate: rear bumper ground point on (sx, by), rear width = w */
+  c3yaw = 0; c3F = 1; c3ox = c3oy = 0;
+  c3proj((v3_t){ -0.92f, 0, -2.1f }, &rx, &ry, &d);
+  c3proj((v3_t){ 0.92f, 0, -2.1f }, &rx2, &ry2, &d);
+  c3F = w / (rx2 - rx);
+  c3proj((v3_t){ 0, 0, -2.1f }, &rx, &ry, &d);
+  c3ox = sx - rx;
+  c3oy = by - ry;
+  c3yaw = turn * 13.0f * PI / 180;
+
+  parts[P_BODY] = c3box(-0.92f, 0.92f, 0.26f, 0.78f, -2.1f, 2.1f, 0.06f, red);
+  parts[P_DECK] = c3box(-0.72f, 0.72f, 0.78f, 0.86f, -1.25f, -0.45f, 0.08f, rgb(170, 22, 26));
+  parts[P_SCREEN] = c3box(-0.78f, 0.78f, 0.78f, 1.16f, 0.45f, 0.52f, 0.06f, rgb(80, 100, 130));
+  {
+    /* slant the windscreen backwards */
+    for (i = 4; i < 8; i++) parts[P_SCREEN].c[i].z -= 0.35f;
+  }
+  parts[P_WRL] = c3box(-0.99f, -0.74f, 0, 0.58f, -1.75f, -1.0f, 0, black);
+  parts[P_WRR] = c3box(0.74f, 0.99f, 0, 0.58f, -1.75f, -1.0f, 0, black);
+  parts[P_WFL] = c3box(-0.97f, -0.76f, 0, 0.56f, 1.05f, 1.75f, 0, black);
+  parts[P_WFR] = c3box(0.76f, 0.97f, 0, 0.56f, 1.05f, 1.75f, 0, black);
+  parts[P_HEADL] = c3box(-0.54f, -0.22f, 0.86f, 1.12f, -0.42f, -0.30f, 0.02f, black);
+  parts[P_HEADR] = c3box(0.22f, 0.54f, 0.86f, 1.12f, -0.42f, -0.30f, 0.02f, black);
+
+  /* ground shadow */
+  {
+    v3_t s4[4] = { { -1.05f, 0, -2.2f }, { 1.05f, 0, -2.2f }, { 1.05f, 0, 2.2f }, { -1.05f, 0, 2.2f } };
+    float x[4], y[4];
+    for (i = 0; i < 4; i++) c3proj(c3rot(s4[i]), &x[i], &y[i], &d);
+    quad(x[0], y[0], x[1], y[1], x[2], y[2], x[3], y[3], rgb(12, 12, 12));
+  }
+
+  /* parts are convex, so back-face culling hides their own faces; the
+     parts themselves go in a fixed far-to-near order (wheels sit under
+     the body, the deck and windscreen on top of it) */
+  nc3 = 0;
+  {
+    static const int order[] = { P_WFL, P_WFR, P_WRL, P_WRR, P_BODY, P_DECK, P_SCREEN };
+    for (i = 0; i < 7; i++) c3addPart(&parts[order[i]], order[i]);
+  }
+  (void)j;
+  for (i = 0; i < nc3; i++) {
+    c3face_t *f = &c3faces[i];
+    quad(f->sx[0], f->sy[0], f->sx[1], f->sy[1], f->sx[2], f->sy[2], f->sx[3], f->sy[3], f->col);
+    if (f->part == P_BODY && f->face == 0) {
+      /* rear panel: light bars, plate, diffuser and exhausts */
+      float ex, ey, r = w * 0.03f;
+      c3decal(f, 0.01f, 0.58f, 0.99f, 0.86f, black);
+      c3decal(f, 0.04f, 0.74f, 0.96f, 0.79f, lamp);
+      c3decal(f, 0.02f, 0.62f, 0.27f, 0.80f, lamp);
+      c3decal(f, 0.73f, 0.62f, 0.98f, 0.80f, lamp);
+      c3decal(f, 0.42f, 0.38f, 0.58f, 0.54f, rgb(235, 235, 220));
+      c3decal(f, 0.10f, 0.02f, 0.90f, 0.22f, rgb(60, 60, 66));
+      c3uv(f, 0.33f, 0.13f, &ex, &ey); disc(ex, ey, r, rgb(200, 200, 210)); disc(ex, ey, r * 0.6f, black);
+      c3uv(f, 0.67f, 0.13f, &ex, &ey); disc(ex, ey, r, rgb(200, 200, 210)); disc(ex, ey, r * 0.6f, black);
+      if (brake || night) {
+	SDL_Color g = { 255, 60, 40, 60 };
+	c3decal(f, -0.02f, 0.55f, 1.02f, 0.90f, g);
+      }
+    }
+    else if (f->part == P_BODY && (f->face == 1 || f->face == 2)) {
+      /* dark sill along the sides */
+      c3decal(f, 0, 0, 1, 0.15f, rgb(90, 12, 16));
+    }
+    else if (f->part == P_BODY && f->face == 3) {
+      /* sun glint near the rear of the bonnet... of the boot */
+      c3decal(f, 0.18f, 0.02f, 0.38f, 0.05f, rgb(255, 190, 180));
+    }
+  }
+
+  /* crew, placed from the 3D seat positions, then the headrests */
+  {
+    float hx, hy, ax, ay, bx, bym;
+    c3proj(c3rot((v3_t){ 0, 1.22f, -0.2f }), &hx, &hy, &d);
+    c3proj(c3rot((v3_t){ -0.9f, 1.22f, -0.2f }), &ax, &ay, &d);
+    c3proj(c3rot((v3_t){ 0.9f, 1.22f, -0.2f }), &bx, &bym, &d);
+    {
+      float wc = sqrtf((bx - ax) * (bx - ax) + (bym - ay) * (bym - ay));
+      drawCrew(hx, hy + wc * 0.53f, wc, 0);
+    }
+    nc3 = 0;
+    c3addPart(&parts[P_HEADL], P_HEADL);
+    c3addPart(&parts[P_HEADR], P_HEADR);
+    for (i = 0; i < nc3; i++) {
+      c3face_t *f = &c3faces[i];
+      quad(f->sx[0], f->sy[0], f->sx[1], f->sy[1], f->sx[2], f->sy[2], f->sx[3], f->sy[3], f->col);
+    }
+  }
+}
+
+/* the player's car: an original low red sports car, rear view (flat
+   version, kept for reference) */
+static void __attribute__((unused))
 drawSportsCar(float cx, float by, float w, int brake, float lean, int night)
 {
   SDL_Color red = rgb(205, 30, 30), redDark = rgb(150, 18, 22), redHi = rgb(240, 80, 70);
@@ -1262,19 +1481,8 @@ renderWorld(void)
       box(sx - w * 0.6f + rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
       box(sx + w * 0.35f - rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
     }
-    {
-      /* turning: the whole car (body and crew) rolls a few degrees toward
-	 the outside of the bend, rigidly, pivoting on its tyres */
-      int first = nv, k;
-      float a = -carTurn * 3.5f * PI / 180 * (0.3f + 0.7f * speed / MAXSPEED);
-      float ca = cosf(a), sa = sinf(a), px = sx, py = sy;
-      drawSportsCar(sx + carTurn * w * 0.03f, sy, w * 1.1f, leftHeld && rightHeld, lean, night);
-      for (k = first; k < nv; k++) {
-	float vx = vb[k].position.x - px, vy = vb[k].position.y - py;
-	vb[k].position.x = px + vx * ca - vy * sa;
-	vb[k].position.y = py + vx * sa + vy * ca;
-      }
-    }
+    /* the car turns in perspective (yaw) toward the steering side */
+    drawCar3D(sx + carTurn * w * 0.03f, sy, w * 0.95f, lean, leftHeld && rightHeld, night);
   }
 }
 
