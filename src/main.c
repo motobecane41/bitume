@@ -967,7 +967,7 @@ drawCar(float cx, float by, float w, SDL_Color col, int brake, float lean, SDL_C
 /* the open cabin of the player's car, seen from behind: a driver with a
    cap, a passenger with long auburn hair and a yellow scarf that fly in
    the wind (more with speed) */
-static void
+static void __attribute__((unused))
 drawCrew(float cx, float by, float w, float lean)
 {
   float t = SDL_GetTicks() / 1000.0f, wind = speed / MAXSPEED;
@@ -1140,7 +1140,7 @@ c3box(float x0, float x1, float y0, float y1, float z0, float z1, float topInset
 
 /* (sx, by): screen position of the ground under the rear bumper,
    w: rear width in pixels, turn: -1..1 */
-static void
+static void __attribute__((unused))
 drawCar3D(float sx, float by, float w, float turn, int brake, int night)
 {
   enum { P_BODY, P_DECK, P_SCREEN, P_WRL, P_WRR, P_WFL, P_WFR, P_HEADL, P_HEADR, NP };
@@ -1466,7 +1466,7 @@ renderWorld(void)
   {
     float w = CARW * ROADW * (camDepth / playerZ) * LW / 2;
     float bounce = speed > 100 ? (rand() % 2) * (speed / MAXSPEED) * 1.5f : 0;
-    float lean = carTurn;
+    float lean = (rightHeld && !leftHeld ? 1 : leftHeld && !rightHeld ? -1 : 0) * w * 0.06f;
     float sx = (float)LW / 2, sy = LH - 8 - bounce;
     seg_t *ps = findSeg(position + playerZ);
     if (crashTime > 0) sx += sinf(crashTime * 40) * 6;
@@ -1481,8 +1481,8 @@ renderWorld(void)
       box(sx - w * 0.6f + rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
       box(sx + w * 0.35f - rand() % 6, sy - w * 0.12f - rand() % 8, w * 0.25f, w * 0.12f, dust);
     }
-    /* the car turns in perspective (yaw) toward the steering side */
-    drawCar3D(sx + carTurn * w * 0.03f, sy, w * 0.95f, lean, leftHeld && rightHeld, night);
+    /* the original first car (same drawing as the traffic, in blue) */
+    drawCar(sx, sy, w, rgb(40, 90, 220), leftHeld && rightHeld, lean, rgb(0, 0, 0), 1, night);
   }
 }
 
